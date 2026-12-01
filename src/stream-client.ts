@@ -23,7 +23,8 @@ import type { CallOptions, StreamCloseEvent, StreamState } from "./types.ts"
 export class ClientStream {
   readonly id: number
   readonly name: string
-  readonly state = new MutableVariable<StreamState>("opening")
+  readonly state: MutableVariable<StreamState> =
+    new MutableVariable<StreamState>("opening")
   readonly closed: Promise<StreamCloseEvent>
   private readonly _peer: Peer
   private readonly _window: number
