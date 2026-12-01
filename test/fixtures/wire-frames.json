@@ -1,0 +1,231 @@
+{
+  "description": "Golden frames of the wire format. `frames` lists what a peer sends (`sent`) and accepts (`accepted`), compared as JSON without the `jsonrpc` member. `exact` holds frames a peer writes byte for byte: `versioned-*` with the `jsonrpc` member (the default), `unversioned-*` with `includeVersion: false`.",
+  "frames": [
+    {
+      "name": "request",
+      "channel": "text",
+      "kind": "request",
+      "sent": true,
+      "accepted": true,
+      "description": "A request. Ids may be strings or numbers; this one is the string \"1\".",
+      "frame": "{\"method\":\"tap\",\"params\":{\"x\":10,\"y\":20},\"id\":\"1\"}"
+    },
+    {
+      "name": "request-numeric-id",
+      "channel": "text",
+      "kind": "request",
+      "sent": false,
+      "accepted": true,
+      "description": "A request whose id is a number. The answer carries the id as it came.",
+      "frame": "{\"id\":7,\"method\":\"tap\",\"params\":{\"x\":10,\"y\":20}}"
+    },
+    {
+      "name": "request-unknown-field",
+      "channel": "text",
+      "kind": "request",
+      "sent": false,
+      "accepted": true,
+      "description": "Params carrying a field the receiver does not know. It is ignored.",
+      "frame": "{\"method\":\"tap\",\"params\":{\"x\":10,\"y\":20,\"z\":30},\"id\":\"1\"}"
+    },
+    {
+      "name": "response",
+      "channel": "text",
+      "kind": "response",
+      "sent": true,
+      "accepted": true,
+      "description": "The answer to request \"1\".",
+      "frame": "{\"result\":{\"ok\":true},\"id\":\"1\"}"
+    },
+    {
+      "name": "response-numeric-id",
+      "channel": "text",
+      "kind": "response",
+      "sent": true,
+      "accepted": false,
+      "description": "The answer to request-numeric-id: the id keeps its JSON type.",
+      "frame": "{\"result\":{\"ok\":true},\"id\":7}"
+    },
+    {
+      "name": "response-null-result",
+      "channel": "text",
+      "kind": "response",
+      "sent": true,
+      "accepted": true,
+      "description": "A handler that completes with nothing answers with \"result\": null, which completes the request.",
+      "frame": "{\"result\":null,\"id\":\"1\"}"
+    },
+    {
+      "name": "error",
+      "channel": "text",
+      "kind": "error",
+      "sent": true,
+      "accepted": true,
+      "description": "A handler that fails answers -32000 with the error's message.",
+      "frame": "{\"error\":{\"message\":\"Device is busy\",\"code\":-32000},\"id\":\"1\"}"
+    },
+    {
+      "name": "error-method-not-found",
+      "channel": "text",
+      "kind": "error",
+      "sent": true,
+      "accepted": true,
+      "description": "A request for a method the peer has no handler for. Callers read -32601 as the peer's build predating the method.",
+      "frame": "{\"error\":{\"message\":\"Method not found\",\"code\":-32601},\"id\":\"1\"}"
+    },
+    {
+      "name": "error-invalid-params",
+      "channel": "text",
+      "kind": "error",
+      "sent": true,
+      "accepted": false,
+      "description": "A request whose params do not read as the handler's parameter type.",
+      "frame": "{\"error\":{\"message\":\"Invalid params\",\"code\":-32602},\"id\":\"1\"}"
+    },
+    {
+      "name": "error-general",
+      "channel": "text",
+      "kind": "error",
+      "sent": true,
+      "accepted": true,
+      "description": "An error without an id: it answers no request and goes to the peer's general error listeners. data is optional.",
+      "frame": "{\"error\":{\"message\":\"Device lost\",\"data\":{\"reason\":\"usb\"},\"code\":-32000}}"
+    },
+    {
+      "name": "notification",
+      "channel": "text",
+      "kind": "notification",
+      "sent": true,
+      "accepted": true,
+      "description": "A notification: no id, no answer.",
+      "frame": "{\"method\":\"screenshotReady\",\"params\":{\"sessionId\":\"s-1\"}}"
+    },
+    {
+      "name": "batch",
+      "channel": "text",
+      "kind": "batch",
+      "sent": false,
+      "accepted": true,
+      "description": "A JSON array of messages, handled one by one. Accepted, never sent.",
+      "frame": "[{\"method\":\"screenshotReady\",\"params\":{\"sessionId\":\"s-1\"}},{\"method\":\"screenshotReady\",\"params\":{\"sessionId\":\"s-2\"}}]"
+    },
+    {
+      "name": "type-date",
+      "channel": "text",
+      "kind": "request",
+      "sent": true,
+      "accepted": true,
+      "description": "A date inside params: the date type mapper writes milliseconds since the epoch.",
+      "frame": "{\"method\":\"stamp\",\"params\":{\"at\":{\"__jsrType\":\"date\",\"__jsrData\":1700000000000}},\"id\":\"1\"}"
+    },
+    {
+      "name": "type-buffer",
+      "channel": "text",
+      "kind": "request",
+      "sent": true,
+      "accepted": true,
+      "description": "Bytes inside params: the buffer type mapper writes standard Base64 with padding.",
+      "frame": "{\"method\":\"blob\",\"params\":{\"data\":{\"__jsrType\":\"buffer\",\"__jsrData\":\"AAEC/w==\"}},\"id\":\"1\"}"
+    },
+    {
+      "name": "type-function",
+      "channel": "text",
+      "kind": "request",
+      "sent": true,
+      "accepted": true,
+      "description": "A callback inside params: the function type mapper writes a fresh uuid per callback; calling it is callback-invocation.",
+      "frame": "{\"method\":\"watch\",\"params\":{\"target\":\"screen\",\"onPoint\":{\"__jsrType\":\"function\",\"__jsrData\":{\"argumentCount\":1,\"functionName\":\"accept\",\"paramName\":\"arg0\",\"uuid\":\"8c5d2f9e-3b1a-4c6d-9e7f-1a2b3c4d5e6f\"}}},\"id\":\"1\"}",
+      "generated": {
+        "uuid": "8c5d2f9e-3b1a-4c6d-9e7f-1a2b3c4d5e6f"
+      }
+    },
+    {
+      "name": "callback-invocation",
+      "channel": "text",
+      "kind": "notification",
+      "sent": true,
+      "accepted": true,
+      "description": "The receiver of type-function calling the callback: a notification named func.<uuid> whose params are the argument.",
+      "frame": "{\"method\":\"func.8c5d2f9e-3b1a-4c6d-9e7f-1a2b3c4d5e6f\",\"params\":{\"x\":3,\"y\":4}}",
+      "generated": {
+        "uuid": "8c5d2f9e-3b1a-4c6d-9e7f-1a2b3c4d5e6f"
+      }
+    },
+    {
+      "name": "binary-notification",
+      "channel": "binary",
+      "kind": "notification",
+      "sent": true,
+      "accepted": true,
+      "description": "A binary frame: the method name in UTF-8, one 0x0A byte, then the payload as is. Only the first 0x0A separates; this payload contains one.",
+      "frameHex": "73637265656e73686f740a89504e470a00ff",
+      "payloadHex": "89504e470a00ff",
+      "method": "screenshot"
+    },
+    {
+      "name": "binary-no-separator",
+      "channel": "binary",
+      "kind": "notification",
+      "sent": false,
+      "accepted": true,
+      "description": "A binary frame with no 0x0A byte. It is dropped without an answer.",
+      "frameHex": "73637265656e73686f74"
+    }
+  ],
+  "exact": [
+    {
+      "name": "versioned-request",
+      "frame": "{\"id\":1,\"method\":\"tap\",\"params\":{\"x\":10,\"y\":20},\"jsonrpc\":\"2.0\"}"
+    },
+    {
+      "name": "versioned-notification",
+      "frame": "{\"method\":\"screenshotReady\",\"params\":{\"sessionId\":\"s-1\"},\"jsonrpc\":\"2.0\"}"
+    },
+    {
+      "name": "versioned-response",
+      "frame": "{\"id\":\"1\",\"result\":{\"ok\":true},\"jsonrpc\":\"2.0\"}"
+    },
+    {
+      "name": "versioned-type-date",
+      "frame": "{\"id\":1,\"method\":\"stamp\",\"params\":{\"at\":{\"__jsrType\":\"date\",\"__jsrData\":1700000000000},\"list\":[{\"__jsrType\":\"date\",\"__jsrData\":1700000000000}]},\"jsonrpc\":\"2.0\"}"
+    },
+    {
+      "name": "versioned-type-function",
+      "frame": "{\"id\":1,\"method\":\"watch\",\"params\":{\"target\":\"screen\",\"onPoint\":{\"__jsrType\":\"function\",\"__jsrData\":{\"uuid\":\"8c5d2f9e-3b1a-4c6d-9e7f-1a2b3c4d5e6f\",\"argumentCount\":1,\"functionName\":\"onPoint\",\"paramName\":\"onPoint\"}}},\"jsonrpc\":\"2.0\"}",
+      "generated": {
+        "uuid": "8c5d2f9e-3b1a-4c6d-9e7f-1a2b3c4d5e6f"
+      }
+    },
+    {
+      "name": "versioned-root-date",
+      "description": "The root value is never mapped: a Date as the params is written by Date.toJSON",
+      "frame": "{\"id\":1,\"method\":\"at\",\"params\":\"2023-11-14T22:13:20.000Z\",\"jsonrpc\":\"2.0\"}"
+    },
+    {
+      "name": "versioned-root-array",
+      "description": "A root array is not walked",
+      "frame": "{\"id\":1,\"method\":\"at\",\"params\":[\"2023-11-14T22:13:20.000Z\"],\"jsonrpc\":\"2.0\"}"
+    },
+    {
+      "name": "versioned-general-error",
+      "frame": "{\"error\":{\"code\":-32000,\"message\":\"Device lost\",\"data\":{\"reason\":\"usb\"}},\"jsonrpc\":\"2.0\"}"
+    },
+    {
+      "name": "unversioned-request",
+      "frame": "{\"id\":1,\"method\":\"tap\",\"params\":{\"x\":10,\"y\":20}}"
+    },
+    {
+      "name": "unversioned-notification",
+      "frame": "{\"method\":\"screenshotReady\",\"params\":{\"sessionId\":\"s-1\"}}"
+    },
+    {
+      "name": "unversioned-response",
+      "frame": "{\"id\":\"1\",\"result\":{\"ok\":true}}"
+    },
+    {
+      "name": "unversioned-void-response",
+      "description": "An answer to a void method without a result member",
+      "frame": "{\"id\":1}"
+    }
+  ]
+}
