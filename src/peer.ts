@@ -988,7 +988,10 @@ export class Peer implements IDisposable {
    * An error the other side answered with, as an `RpcException` with its data decoded
    */
   private _remoteError(error: unknown): PromiseOrValue<unknown> {
-    if (error instanceof Error || !rpc.isRpcError(error)) {
+    if (
+      !(error instanceof rpc.RpcException) &&
+      (error instanceof Error || !rpc.isRpcError(error))
+    ) {
       return error
     }
     const toException = (data: unknown) =>
