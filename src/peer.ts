@@ -117,12 +117,6 @@ interface NotificationEntry {
 
 const megabyte = 1024 * 1024
 
-/**
- * Stands in for an answer without a result (`"result": null` or no `result`), which
- * `@tioniq/json-rpc` would otherwise not accept as a response
- */
-const emptyResult: object = Object.freeze({})
-
 const silentLogger: rpc.Logger = {
   error: noop,
   warn: noop,
@@ -199,11 +193,9 @@ export class Peer implements IDisposable {
         this._closeEvent = event ?? undefined
       }),
     )
-    const deserializer = options?.deserializer ?? JSON.parse
     this._rpc = new rpc.Peer(text, {
       ...options,
       logger: this._logger,
-      deserializer: (data) => thenValue(deserializer(data), markEmptyResults),
     })
     this._disposables.add(
       this._rpc.onClose.subscribe(() => this._handleClose()),
@@ -771,7 +763,7 @@ export class Peer implements IDisposable {
         thenValue(this._codec.encode(envelope), (encoded) =>
           raceAbort(this._rpc.sendRequest(method, encoded), signal).then(
             (raw) =>
-              raw === emptyResult || typeof raw !== "object" || raw === null
+              typeof raw !== "object" || raw === null
                 ? {}
                 : (this._codec.decode(raw) as PromiseOrValue<
                     Record<string, unknown>
@@ -912,7 +904,7 @@ export class Peer implements IDisposable {
         thenValue(this._encodeRoot(params), (encoded) => {
           signal?.throwIfAborted()
           return raceAbort(this._rpc.sendRequest(method, encoded), signal).then(
-            (raw) => this._decodeResult(raw),
+            (raw) => this._decodeRoot(raw),
             (e) =>
               thenValue(this._remoteError(e), (error) => Promise.reject(error)),
           )
@@ -968,13 +960,6 @@ export class Peer implements IDisposable {
       return this._references.deserialize(value.__jsrData as { ref?: unknown })
     }
     return this._codec.decode(value)
-  }
-
-  private _decodeResult(raw: unknown): PromiseOrValue<unknown> {
-    if (raw === emptyResult) {
-      return null
-    }
-    return this._decodeRoot(raw)
   }
 
   private _encodeResult(result: unknown): PromiseOrValue<unknown> {
@@ -1454,35 +1439,6 @@ function withData(error: rpc.Error, data: unknown): rpc.Error {
     return { code: error.code, message: error.message }
   }
   return { code: error.code, message: error.message, data }
-}
-
-function markEmptyResults(message: unknown): unknown {
-  if (Array.isArray(message)) {
-    for (const item of message) {
-      markEmptyResult(item)
-    }
-  } else {
-    markEmptyResult(message)
-  }
-  return message
-}
-
-function markEmptyResult(message: unknown): void {
-  if (typeof message !== "object" || message === null) {
-    return
-  }
-  const m = message as {
-    id?: unknown
-    error?: unknown
-    method?: unknown
-    result?: unknown
-  }
-  if (m.id == null || m.error != null || typeof m.method === "string") {
-    return
-  }
-  if (m.result == null) {
-    m.result = emptyResult
-  }
 }
 
 function exposedMethodNames(target: object): string[] {
