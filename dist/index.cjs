@@ -1431,7 +1431,6 @@ var ServerStream = class {
 
 // src/peer.ts
 var megabyte = 1024 * 1024;
-var emptyResult = Object.freeze({});
 var silentLogger = {
   error: noop,
   warn: noop,
@@ -1488,11 +1487,9 @@ var Peer2 = class _Peer {
         this._closeEvent = event2 ?? void 0;
       })
     );
-    const deserializer = options?.deserializer ?? JSON.parse;
     this._rpc = new rpc.Peer(text, {
       ...options,
-      logger: this._logger,
-      deserializer: (data) => thenValue(deserializer(data), markEmptyResults)
+      logger: this._logger
     });
     this._disposables.add(
       this._rpc.onClose.subscribe(() => this._handleClose()),
@@ -1948,7 +1945,7 @@ var Peer2 = class _Peer {
         thenValue(
           this._codec.encode(envelope),
           (encoded) => raceAbort(this._rpc.sendRequest(method2, encoded), signal).then(
-            (raw) => raw === emptyResult || typeof raw !== "object" || raw === null ? {} : this._codec.decode(raw),
+            (raw) => typeof raw !== "object" || raw === null ? {} : this._codec.decode(raw),
             (e) => thenValue(this._remoteError(e), (error) => Promise.reject(error))
           )
         )
@@ -2048,7 +2045,7 @@ var Peer2 = class _Peer {
         thenValue(this._encodeRoot(params), (encoded) => {
           signal?.throwIfAborted();
           return raceAbort(this._rpc.sendRequest(method2, encoded), signal).then(
-            (raw) => this._decodeResult(raw),
+            (raw) => this._decodeRoot(raw),
             (e) => thenValue(this._remoteError(e), (error) => Promise.reject(error))
           );
         })
@@ -2094,12 +2091,6 @@ var Peer2 = class _Peer {
     }
     return this._codec.decode(value);
   }
-  _decodeResult(raw) {
-    if (raw === emptyResult) {
-      return null;
-    }
-    return this._decodeRoot(raw);
-  }
   _encodeResult(result) {
     if (result === void 0) {
       return null;
@@ -2110,7 +2101,7 @@ var Peer2 = class _Peer {
    * An error the other side answered with, as an `RpcException` with its data decoded
    */
   _remoteError(error) {
-    if (error instanceof Error || !rpc.isRpcError(error)) {
+    if (!(error instanceof rpc.RpcException) && (error instanceof Error || !rpc.isRpcError(error))) {
       return error;
     }
     const toException = (data) => new rpc.RpcException(withData(error, data));
@@ -2502,28 +2493,6 @@ function withData(error, data) {
     return { code: error.code, message: error.message };
   }
   return { code: error.code, message: error.message, data };
-}
-function markEmptyResults(message) {
-  if (Array.isArray(message)) {
-    for (const item of message) {
-      markEmptyResult(item);
-    }
-  } else {
-    markEmptyResult(message);
-  }
-  return message;
-}
-function markEmptyResult(message) {
-  if (typeof message !== "object" || message === null) {
-    return;
-  }
-  const m = message;
-  if (m.id == null || m.error != null || typeof m.method === "string") {
-    return;
-  }
-  if (m.result == null) {
-    m.result = emptyResult;
-  }
 }
 function exposedMethodNames(target) {
   const prototype = Object.getPrototypeOf(target);

@@ -674,7 +674,6 @@ declare class Peer implements IDisposable {
     private _sendFrame;
     private _encodeRoot;
     private _decodeRoot;
-    private _decodeResult;
     private _encodeResult;
     /**
      * An error the other side answered with, as an `RpcException` with its data decoded
