@@ -5,6 +5,34 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Changed
+
+- `@tioniq/json-rpc` 0.0.5 → 0.1.0. Requests, notifications, streams, handlers and `onGeneralError` behave as before;
+  what changes comes from json-rpc itself:
+  - `peer.rpc` is a json-rpc 0.1.0 peer: its `sendRequest` rejects with an `RpcException` instead of a plain error
+    object, and a handler set with `peer.rpc.setRequestHandler` that returns `undefined` answers with `null`
+  - the `checkIncomingVersion` option, taken from json-rpc's `PeerOptions`, now has an effect
+  - code that imports `RpcException` or `ConnectionClosedException` from `@tioniq/json-rpc` needs json-rpc ^0.1.0
+    as well, so that `instanceof` sees the classes jrx rejects with
+- An error that answers no request (`sendError` without an id) is sent with `"id": null`, as JSON-RPC 2.0 requires.
+  An error without the `id` member is still accepted.
+- A custom `deserializer` reaches json-rpc as it is; its output is no longer rewritten for answers without a result,
+  which json-rpc now settles with `null` by itself.
+
+### Fixed
+
+- A request answered with a malformed error object (for example `"error": "boom"`) rejects with an `RpcException`
+  with code `-32603`, message "Invalid error object" and the original value as `data`. It used to never settle.
+- A response or an error response to an unknown request id is no longer answered with an "Invalid request" error.
+- A JSON notification or an error that the channel fails to send asynchronously, including stream acknowledgements
+  and stream close notices, is reported to the logger instead of becoming an unhandled rejection.
+
+### Dependencies
+
+- `@tioniq/eventiq` ^1.4.0 → ^1.4.1.
+
 ## [0.1.0] - 2026-12-01
 
 ### Added

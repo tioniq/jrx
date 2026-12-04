@@ -222,6 +222,9 @@ the call and its answer is ignored).
 A failed call rejects with an `RpcException` (`code`, `message`, `data`, decoded with the type mappers). A request
 nobody serves rejects with `-32601`.
 
+A notification is not confirmed: when the channel fails to send a JSON notification asynchronously, the failure goes
+to the logger and `notify` still resolves.
+
 ## Serving
 
 ```typescript
@@ -439,7 +442,8 @@ Stream ids are numbered by the opener from 1; each side's streams are separate, 
 Integers are big-endian. Flag `1` of a binary event means it counts against credits. Error codes: `-32601` for an
 unknown stream or method, `-32602` for params that do not decode, `-32010` for a closed or unknown stream id.
 
-A void answer is `"result": null`; an answer without `result` is accepted too.
+A void answer is `"result": null`; an answer without `result` is accepted too. An error that answers no request is
+sent with `"id": null`; one without `id` is accepted too.
 
 ## License
 
