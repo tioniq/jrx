@@ -213,7 +213,7 @@ describe("golden frames", () => {
     )
   })
 
-  it("error-general: sends and receives an error without an id", async () => {
+  it("error-general: sends and receives an error with a null id", async () => {
     const h = harness()
     await h.peer.sendError({
       code: -32000,

@@ -88,8 +88,8 @@
       "kind": "error",
       "sent": true,
       "accepted": true,
-      "description": "An error without an id: it answers no request and goes to the peer's general error listeners. data is optional.",
-      "frame": "{\"error\":{\"message\":\"Device lost\",\"data\":{\"reason\":\"usb\"},\"code\":-32000}}"
+      "description": "An error with a null id: it answers no request and goes to the peer's general error listeners. A peer also accepts it without the id member. data is optional.",
+      "frame": "{\"error\":{\"message\":\"Device lost\",\"data\":{\"reason\":\"usb\"},\"code\":-32000},\"id\":null}"
     },
     {
       "name": "notification",
@@ -208,7 +208,7 @@
     },
     {
       "name": "versioned-general-error",
-      "frame": "{\"error\":{\"code\":-32000,\"message\":\"Device lost\",\"data\":{\"reason\":\"usb\"}},\"jsonrpc\":\"2.0\"}"
+      "frame": "{\"error\":{\"code\":-32000,\"message\":\"Device lost\",\"data\":{\"reason\":\"usb\"}},\"id\":null,\"jsonrpc\":\"2.0\"}"
     },
     {
       "name": "unversioned-request",

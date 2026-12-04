@@ -26,8 +26,8 @@
   },
   "dependencies": {
     "@tioniq/disposiq": "^1.5.1",
-    "@tioniq/eventiq": "^1.4.0",
-    "@tioniq/json-rpc": "^0.0.5"
+    "@tioniq/eventiq": "^1.4.1",
+    "@tioniq/json-rpc": "^0.1.0"
   },
   "devDependencies": {
     "@biomejs/biome": "^1.9.4",
