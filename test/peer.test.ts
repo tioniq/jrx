@@ -369,6 +369,49 @@ describe("binary notifications", () => {
   })
 })
 
+describe("notifications", () => {
+  it("delivers again after the last listener left and a new one subscribed", async () => {
+    const { a, b } = peerPair()
+    const received: unknown[] = []
+    const first = b.onNotification("note", (n) => received.push(["first", n]))
+    await a.notify("note", 1)
+    await flush()
+    first.dispose()
+    await a.notify("note", 2)
+    await flush()
+    b.onNotification("note", (n) => received.push(["second", n]))
+    await a.notify("note", 3)
+    await flush()
+    expect(received).toEqual([
+      ["first", 1],
+      ["second", 3],
+    ])
+  })
+
+  it("logs a notification or an error the channel fails to send instead of rejecting", async () => {
+    const [channel] = memoryPair()
+    const { logger, errors } = recordingLogger()
+    const peer = Peer.fromDuplex(channel, { logger })
+    channel.send = () => Promise.reject(new Error("send failed"))
+    await expect(peer.notify("note", { x: 1 })).resolves.toBeUndefined()
+    await expect(
+      peer.sendError({ code: -32000, message: "Lost" }),
+    ).resolves.toBeUndefined()
+    await flush()
+    const failures = errors.filter((args) =>
+      args.some(
+        (arg) =>
+          typeof arg === "object" &&
+          arg !== null &&
+          Object.values(arg).some(
+            (v) => v instanceof Error && v.message === "send failed",
+          ),
+      ),
+    )
+    expect(failures).toHaveLength(2)
+  })
+})
+
 describe("interface client", () => {
   interface Device {
     tap(p: { x: number }): Promise<string>

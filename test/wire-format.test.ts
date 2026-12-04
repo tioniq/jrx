@@ -229,6 +229,18 @@ describe("golden frames", () => {
     ])
   })
 
+  it("error-general: accepts an error without the id member", async () => {
+    const h = harness()
+    const errors: unknown[] = []
+    h.peer.onGeneralError.subscribe((e) => errors.push(e))
+    const { id: _id, ...withoutId } = JSON.parse(goldenFrame("error-general"))
+    await h.deliver(JSON.stringify(withoutId))
+    expect(errors).toEqual([
+      { code: -32000, message: "Device lost", data: { reason: "usb" } },
+    ])
+    expect(h.textSent()).toEqual([])
+  })
+
   it("notification: sends and receives a notification", async () => {
     const h = harness()
     await h.peer.notify("screenshotReady", { sessionId: "s-1" })
@@ -339,6 +351,55 @@ describe("golden frames", () => {
     expect(received).toEqual([])
     expect(h.textSent()).toEqual([])
     expect(h.binarySent()).toEqual([])
+  })
+})
+
+describe("answers from other implementations", () => {
+  it("does not answer a response or an error response to an unknown request", async () => {
+    const h = harness()
+    await h.deliver(withId(goldenFrame("response"), 99))
+    await h.deliver(withId(goldenFrame("error"), 99))
+    expect(h.textSent()).toEqual([])
+  })
+
+  it("rejects a request answered with a malformed error object with -32603 and the error as data", async () => {
+    const h = harness()
+    const result = h.peer.request("tap", { x: 10, y: 20 })
+    await flush()
+    await h.deliver(JSON.stringify({ id: 1, error: "boom" }))
+    const error = (await result.catch((e) => e)) as RpcException
+    expect(error).toBeInstanceOf(RpcException)
+    expect(error.toJSON()).toEqual({
+      code: -32603,
+      message: "Invalid error object",
+      data: "boom",
+    })
+  })
+
+  it("decodes the data of an error that answers a stream method", async () => {
+    const h = harness()
+    const opening = h.peer.openStream("video")
+    await flush()
+    await h.deliver(JSON.stringify({ id: 1, result: {} }))
+    const stream = (await opening) as unknown as Record<
+      string,
+      (params?: unknown) => Promise<unknown>
+    >
+    const call = stream.start({})
+    await flush()
+    await h.deliver(
+      JSON.stringify({
+        id: 2,
+        error: {
+          code: 4001,
+          message: "Denied",
+          data: { at: { __jsrType: "date", __jsrData: 5 } },
+        },
+      }),
+    )
+    const error = (await call.catch((e) => e)) as RpcException
+    expect(error).toBeInstanceOf(RpcException)
+    expect(error.data).toEqual({ at: new Date(5) })
   })
 })
 
