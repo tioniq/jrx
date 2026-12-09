@@ -659,6 +659,22 @@ describe("channel adapters", () => {
     expect(peer.state.value).toBe("open")
   })
 
+  it("closes a WebSocket peer whose socket closes before it ever opened", async () => {
+    const socket = new FakeSocket()
+    socket.readyState = 0
+    const peer = Peer.fromWebSocket(socket)
+    const closes: unknown[] = []
+    peer.onClose.subscribe((e) => closes.push(e))
+    socket.readyState = 3
+    socket.emit("close", { code: 1006, reason: "" })
+    expect(peer.state.value).toBe("closed")
+    expect(peer.closed).toBe(true)
+    expect(closes).toEqual([{ code: 1006, reason: "" }])
+    await expect(peer.request("ping")).rejects.toBeInstanceOf(
+      ConnectionClosedException,
+    )
+  })
+
   it("adapts an RTCDataChannel", async () => {
     const channel = Object.assign(new FakeSocket(), { readyState: "open" })
     const peer = Peer.fromDataChannel(channel as never)
