@@ -942,7 +942,7 @@ var ClientStream = class {
     }
     return new Promise((resolve, reject) => {
       this._pending.add(reject);
-      this._peer._streamCall(this, method2, params, options?.signal).then(resolve, reject).then(() => this._pending.delete(reject));
+      this._peer._streamCall(this, method2, params, options).then(resolve, reject).then(() => this._pending.delete(reject));
     });
   }
   close(code = CloseCodes.normal, reason) {
@@ -1599,7 +1599,12 @@ var Peer2 = class _Peer {
     );
     return this._runOutgoing(
       call,
-      () => this._sendRequest(call.method, call.params, call.signal)
+      () => this._sendRequest(
+        call.method,
+        call.params,
+        call.signal,
+        options?.timeout
+      )
     );
   }
   /**
@@ -1638,12 +1643,7 @@ var Peer2 = class _Peer {
    * methods
    */
   openStream(name, params, options) {
-    return this._openStream(
-      name,
-      params,
-      options?.signal,
-      void 0
-    );
+    return this._openStream(name, params, options, void 0);
   }
   onNotification(method2, listener) {
     let entry = this._notifications.get(method2);
@@ -1674,7 +1674,12 @@ var Peer2 = class _Peer {
   handle(method2, handler) {
     return this._rpc.setRequestHandler(
       method2,
-      (raw) => this._serveRequest(method2, raw, handler)
+      (raw, _id, _method, context) => this._serveRequest(
+        method2,
+        raw,
+        handler,
+        context.signal
+      )
     );
   }
   /**
@@ -1789,7 +1794,7 @@ var Peer2 = class _Peer {
     }
     for (const name of Object.keys(contract2.streams)) {
       const definition = contract2.streams[name];
-      client[name] = (params, options) => this._openStream(name, params, options?.signal, definition);
+      client[name] = (params, options) => this._openStream(name, params, options, definition);
     }
     return Object.freeze(client);
   }
@@ -1886,13 +1891,16 @@ var Peer2 = class _Peer {
    *
    * @internal
    */
-  _streamRequest(method2, envelope, signal) {
+  _streamRequest(method2, envelope, options) {
     try {
       this._assertOpen();
       return Promise.resolve(
         thenValue(
           this._codec.encode(envelope),
-          (encoded) => raceAbort(this._rpc.sendRequest(method2, encoded), signal).then(
+          (encoded) => raceAbort(
+            this._rpc.sendRequest(method2, encoded, options),
+            options?.signal
+          ).then(
             (raw) => typeof raw !== "object" || raw === null ? {} : this._codec.decode(raw),
             (e) => thenValue(this._remoteError(e), (error) => Promise.reject(error))
           )
@@ -1903,13 +1911,13 @@ var Peer2 = class _Peer {
     }
   }
   /** @internal */
-  _streamCall(stream2, method2, params, signal) {
+  _streamCall(stream2, method2, params, options) {
     const call = this._call(
       "outgoing",
       "stream.method",
       method2,
       params,
-      signal,
+      options?.signal,
       {
         id: stream2.id,
         name: stream2.name
@@ -1920,7 +1928,7 @@ var Peer2 = class _Peer {
       () => this._streamRequest(
         Methods.streamMethod,
         { id: stream2.id, method: call.method, params: call.params },
-        call.signal
+        { signal: call.signal, timeout: options?.timeout }
       ).then((envelope) => envelope.result)
     );
   }
@@ -1985,14 +1993,17 @@ var Peer2 = class _Peer {
   _runIncoming(call, final) {
     return runMiddleware(this._incoming.slice(), call, final);
   }
-  _sendRequest(method2, params, signal) {
+  _sendRequest(method2, params, signal, timeout) {
     try {
       signal?.throwIfAborted();
       this._assertOpen();
       return Promise.resolve(
         thenValue(this._encodeRoot(params), (encoded) => {
           signal?.throwIfAborted();
-          return raceAbort(this._rpc.sendRequest(method2, encoded), signal).then(
+          return raceAbort(
+            this._rpc.sendRequest(method2, encoded, { signal, timeout }),
+            signal
+          ).then(
             (raw) => this._decodeRoot(raw),
             (e) => thenValue(this._remoteError(e), (error) => Promise.reject(error))
           );
@@ -2150,22 +2161,16 @@ var Peer2 = class _Peer {
       )
     );
   }
-  _serveRequest(method2, raw, handler) {
+  _serveRequest(method2, raw, handler, signal) {
     return new Promise((resolve, reject) => {
       this._receive(
         () => this._decodeRoot(raw),
         (params) => {
-          const call = this._call(
-            "incoming",
-            "request",
-            method2,
-            params,
-            this._abort.signal
-          );
+          const call = this._call("incoming", "request", method2, params, signal);
           const context = {
             peer: this,
             method: method2,
-            signal: this._abort.signal
+            signal
           };
           this._runIncoming(call, () => handler(call.params, context)).then((result) => this._encodeResult(result)).then(resolve, (e) => this._toRpcError(e).then(reject));
         },
@@ -2278,7 +2283,8 @@ var Peer2 = class _Peer {
       () => fn(call.params, stream2.callContext(method2))
     ).then((result) => ({ result }));
   }
-  _openStream(name, params, signal, definition) {
+  _openStream(name, params, options, definition) {
+    const signal = options?.signal;
     if (signal?.aborted) {
       return Promise.reject(abortReason(signal));
     }
@@ -2295,12 +2301,16 @@ var Peer2 = class _Peer {
     });
     const opening = this._runOutgoing(
       call,
-      () => this._streamRequest(Methods.streamOpen, {
-        id,
-        name,
-        params: call.params,
-        window: this._streamWindow
-      })
+      () => this._streamRequest(
+        Methods.streamOpen,
+        {
+          id,
+          name,
+          params: call.params,
+          window: this._streamWindow
+        },
+        { signal: call.signal, timeout: options?.timeout }
+      )
     );
     const abort = () => {
       if (stream2.state.value !== "opening") {
@@ -2322,7 +2332,11 @@ var Peer2 = class _Peer {
         return definition === void 0 ? createDynamicHandle(stream2) : createDefinedHandle(stream2, definition);
       },
       (e) => {
-        stream2._abandon();
+        if (e instanceof rpc.RequestTimeoutException) {
+          abort();
+        } else {
+          stream2._abandon();
+        }
         throw e;
       }
     );
