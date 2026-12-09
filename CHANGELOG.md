@@ -5,6 +5,24 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- Calls take a `timeout` besides the `signal`: `request`, contract and interface clients, stream methods, and the
+  opening of a stream (not its life). A call not answered in time rejects with `RequestTimeoutException` from
+  `@tioniq/json-rpc`. The `requestTimeout` option of json-rpc sets a default for every call.
+- With json-rpc's `cancellation` option on both peers, a request that is aborted or times out is cancelled on the other
+  side: the request handler's `context.signal` (and the incoming middleware's `call.signal`) aborts and the request is
+  answered with `-32800` "Request cancelled".
+
+### Changed
+
+- An aborted call still rejects with the signal's reason, and json-rpc now forgets the request at once: the answer
+  that arrives later is ignored instead of being matched to a request nobody waits for.
+- `@tioniq/json-rpc` ^0.1.1 → ^0.2.0. 0.1.1 already closes a peer whose channel closes before it ever opened: `state`
+  goes from `"connecting"` to `"closed"` and `onClose` fires, where it used to stay `"connecting"`.
+
 ## [0.2.0] - 2026-12-04
 
 ### Changed

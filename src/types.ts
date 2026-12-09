@@ -17,6 +17,13 @@ export interface CallOptions {
    * signal is closed when the signal aborts later
    */
   signal?: AbortSignal
+
+  /**
+   * Gives up on the call when it is not answered within this many milliseconds: the returned
+   * promise rejects with json-rpc's `RequestTimeoutException`. For a stream it limits the opening
+   * only. Overrides the peer's `requestTimeout`; `Infinity` disables it for this call
+   */
+  timeout?: number
 }
 
 /**
@@ -29,7 +36,8 @@ export interface CallContext {
    */
   readonly method: string
   /**
-   * Aborted when the peer closes, and for stream handlers and stream methods when the stream closes
+   * Aborted when the peer closes, for stream handlers and stream methods when the stream closes,
+   * and for requests when the other side cancels them (with the `cancellation` option)
    */
   readonly signal: AbortSignal
 }

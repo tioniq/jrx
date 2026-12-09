@@ -215,9 +215,18 @@ The interface client never turns what runtimes and tools probe into requests: `t
 `inspect`, `$$typeof`, `asymmetricMatch`, every `Object.prototype` member and every symbol read as `undefined`, so
 the client can be awaited, logged, compared in tests and serialized.
 
-Cancellation is an `AbortSignal` and nothing else. There is no default timeout; pass `AbortSignal.timeout(ms)` for
-one. An aborted request rejects with the signal's reason (JSON-RPC has no cancel message, so the other side finishes
-the call and its answer is ignored).
+Every call takes `{ signal, timeout }`. An aborted call rejects with the signal's reason. A call not answered within
+`timeout` milliseconds rejects with `RequestTimeoutException` from `@tioniq/json-rpc`; for a stream, `timeout` limits
+the opening only. There is no default timeout unless the peer is created with `requestTimeout`; `timeout: Infinity`
+disables it for one call. The answer to a call given up on is ignored.
+
+```typescript
+await peer.request("tap", { x: 1, y: 2 }, { signal, timeout: 5000 })
+```
+
+JSON-RPC has no cancel message, so by default the other side finishes the call. Create both peers with
+`cancellation: true` and the side that gives up also sends `$/cancelRequest`: the other side aborts the request
+handler's `context.signal` and answers `-32800` "Request cancelled".
 
 A failed call rejects with an `RpcException` (`code`, `message`, `data`, decoded with the type mappers). A request
 nobody serves rejects with `-32601`.
@@ -242,8 +251,8 @@ peer.onNotification("touch").subscribe((params) => { /* ... */ })
 ```
 
 Every handler gets `(params, context)`: `context.peer`, `context.method` and `context.signal`, which aborts when the
-peer closes (for stream handlers and stream methods, also when the stream closes). Each registration returns a
-`Disposiq` that removes it.
+peer closes (for stream handlers and stream methods, also when the stream closes; for requests, also when the other
+side cancels them, with the `cancellation` option). Each registration returns a `Disposiq` that removes it.
 
 The handler's result is the response; a handler that returns nothing answers with `null`. A handler that throws an
 RPC error (`{ code, message, data? }`, such as `RpcException`) answers with it; anything else answers with `-32000`

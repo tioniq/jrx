@@ -388,7 +388,12 @@ export class Peer implements IDisposable {
       options?.signal,
     )
     return this._runOutgoing(call, () =>
-      this._sendRequest(call.method, call.params, call.signal),
+      this._sendRequest(
+        call.method,
+        call.params,
+        call.signal,
+        options?.timeout,
+      ),
     ) as Promise<R>
   }
 
@@ -435,12 +440,9 @@ export class Peer implements IDisposable {
     params?: unknown,
     options?: CallOptions,
   ): Promise<StreamHandle<S>> {
-    return this._openStream(
-      name,
-      params,
-      options?.signal,
-      undefined,
-    ) as Promise<StreamHandle<S>>
+    return this._openStream(name, params, options, undefined) as Promise<
+      StreamHandle<S>
+    >
   }
 
   /**
@@ -488,8 +490,13 @@ export class Peer implements IDisposable {
     method: string,
     handler: RequestHandler<P, R>,
   ): Disposiq {
-    return this._rpc.setRequestHandler(method, (raw) =>
-      this._serveRequest(method, raw, handler as RequestHandler),
+    return this._rpc.setRequestHandler(method, (raw, _id, _method, context) =>
+      this._serveRequest(
+        method,
+        raw,
+        handler as RequestHandler,
+        context.signal,
+      ),
     )
   }
 
@@ -639,7 +646,7 @@ export class Peer implements IDisposable {
     for (const name of Object.keys(contract.streams)) {
       const definition = contract.streams[name]
       client[name] = (params?: unknown, options?: CallOptions) =>
-        this._openStream(name, params, options?.signal, definition)
+        this._openStream(name, params, options, definition)
     }
     return Object.freeze(client)
   }
@@ -755,13 +762,16 @@ export class Peer implements IDisposable {
   _streamRequest(
     method: string,
     envelope: Record<string, unknown>,
-    signal?: AbortSignal,
+    options?: CallOptions,
   ): Promise<Record<string, unknown>> {
     try {
       this._assertOpen()
       return Promise.resolve(
         thenValue(this._codec.encode(envelope), (encoded) =>
-          raceAbort(this._rpc.sendRequest(method, encoded), signal).then(
+          raceAbort(
+            this._rpc.sendRequest(method, encoded, options),
+            options?.signal,
+          ).then(
             (raw) =>
               typeof raw !== "object" || raw === null
                 ? {}
@@ -783,14 +793,14 @@ export class Peer implements IDisposable {
     stream: ClientStream,
     method: string,
     params: unknown,
-    signal: AbortSignal | undefined,
+    options: CallOptions | undefined,
   ): Promise<unknown> {
     const call = this._call(
       "outgoing",
       "stream.method",
       method,
       params,
-      signal,
+      options?.signal,
       {
         id: stream.id,
         name: stream.name,
@@ -800,7 +810,7 @@ export class Peer implements IDisposable {
       this._streamRequest(
         Methods.streamMethod,
         { id: stream.id, method: call.method, params: call.params },
-        call.signal,
+        { signal: call.signal, timeout: options?.timeout },
       ).then((envelope) => envelope.result),
     )
   }
@@ -896,6 +906,7 @@ export class Peer implements IDisposable {
     method: string,
     params: unknown,
     signal: AbortSignal | undefined,
+    timeout: number | undefined,
   ): Promise<unknown> {
     try {
       signal?.throwIfAborted()
@@ -903,7 +914,12 @@ export class Peer implements IDisposable {
       return Promise.resolve(
         thenValue(this._encodeRoot(params), (encoded) => {
           signal?.throwIfAborted()
-          return raceAbort(this._rpc.sendRequest(method, encoded), signal).then(
+          // json-rpc forgets the request when the signal aborts; raceAbort keeps rejecting with
+          // the signal's reason rather than json-rpc's RequestAbortedException
+          return raceAbort(
+            this._rpc.sendRequest(method, encoded, { signal, timeout }),
+            signal,
+          ).then(
             (raw) => this._decodeRoot(raw),
             (e) =>
               thenValue(this._remoteError(e), (error) => Promise.reject(error)),
@@ -1102,22 +1118,19 @@ export class Peer implements IDisposable {
     method: string,
     raw: unknown,
     handler: RequestHandler,
+    signal: AbortSignal,
   ): Promise<unknown> {
     return new Promise((resolve, reject) => {
       this._receive(
         () => this._decodeRoot(raw),
         (params) => {
-          const call = this._call(
-            "incoming",
-            "request",
-            method,
-            params,
-            this._abort.signal,
-          )
+          // json-rpc aborts the request's signal when the peer closes and when the other side
+          // cancels the request
+          const call = this._call("incoming", "request", method, params, signal)
           const context: CallContext = {
             peer: this,
             method,
-            signal: this._abort.signal,
+            signal,
           }
           this._runIncoming(call, () => handler(call.params, context))
             .then((result) => this._encodeResult(result))
@@ -1256,9 +1269,10 @@ export class Peer implements IDisposable {
   private _openStream(
     name: string,
     params: unknown,
-    signal: AbortSignal | undefined,
+    options: CallOptions | undefined,
     definition: StreamDef | undefined,
   ): Promise<unknown> {
+    const signal = options?.signal
     if (signal?.aborted) {
       return Promise.reject(abortReason(signal))
     }
@@ -1274,12 +1288,16 @@ export class Peer implements IDisposable {
       name,
     })
     const opening = this._runOutgoing(call, () =>
-      this._streamRequest(Methods.streamOpen, {
-        id,
-        name,
-        params: call.params,
-        window: this._streamWindow,
-      }),
+      this._streamRequest(
+        Methods.streamOpen,
+        {
+          id,
+          name,
+          params: call.params,
+          window: this._streamWindow,
+        },
+        { signal: call.signal, timeout: options?.timeout },
+      ),
     )
     const abort = () => {
       if (stream.state.value !== "opening") {
@@ -1303,7 +1321,12 @@ export class Peer implements IDisposable {
           : createDefinedHandle(stream, definition)
       },
       (e) => {
-        stream._abandon()
+        if (e instanceof rpc.RequestTimeoutException) {
+          // The other side may still open the stream: close it there too
+          abort()
+        } else {
+          stream._abandon()
+        }
         throw e
       },
     )

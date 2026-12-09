@@ -78,7 +78,7 @@ export class ClientStream {
     return new Promise((resolve, reject) => {
       this._pending.add(reject)
       this._peer
-        ._streamCall(this, method, params, options?.signal)
+        ._streamCall(this, method, params, options)
         .then(resolve, reject)
         .then(() => this._pending.delete(reject))
     })
