@@ -56,12 +56,6 @@ function decodeBinaryFrame(frame) {
     payload: bytes.slice(index + 1).buffer
   };
 }
-var StreamEventFlags = Object.freeze({
-  /**
-   * The event counts against the stream's credit window and is acknowledged by the receiver
-   */
-  counted: 1
-});
 function encodeStreamEventHeader(streamId, flags, event2) {
   const name = textEncoder.encode(event2);
   if (name.length > 255) {
@@ -802,6 +796,51 @@ function eventHandleMember(event2) {
   return `on${event2.charAt(0).toUpperCase()}${event2.slice(1)}`;
 }
 
+// src/credits.ts
+function creditSize(value) {
+  switch (typeof value) {
+    case "string":
+      return value.length + 2;
+    case "number":
+    case "bigint":
+      return String(value).length;
+    case "boolean":
+      return value ? 4 : 5;
+    case "object":
+      break;
+    default:
+      return 4;
+  }
+  if (value === null) {
+    return 4;
+  }
+  if (isBinary(value)) {
+    return value.byteLength;
+  }
+  if (Array.isArray(value)) {
+    let size2 = 2 + Math.max(0, value.length - 1);
+    for (const item of value) {
+      size2 += creditSize(item);
+    }
+    return size2;
+  }
+  const prototype = Object.getPrototypeOf(value);
+  if (prototype !== Object.prototype && prototype !== null) {
+    return 16;
+  }
+  let size = 2;
+  let entries = 0;
+  for (const key in value) {
+    const item = value[key];
+    if (item === void 0) {
+      continue;
+    }
+    size += key.length + 3 + creditSize(item);
+    entries++;
+  }
+  return size + Math.max(0, entries - 1);
+}
+
 // src/errors.ts
 var StreamClosedError = class extends Error {
   constructor(code, reason) {
@@ -908,6 +947,7 @@ var ClientStream = class {
     __publicField(this, "_pending", /* @__PURE__ */ new Set());
     __publicField(this, "_resolveClosed");
     __publicField(this, "_unacknowledged", 0);
+    __publicField(this, "_ackScheduled", false);
     __publicField(this, "_detachSignal");
     this._peer = peer;
     this.id = id;
@@ -976,20 +1016,33 @@ var ClientStream = class {
     }
     this._finish(CloseCodes.normal, "aborted");
   }
-  /** @internal */
-  _receiveEvent(event2, data, size) {
+  /**
+   * Every event that arrives is counted, listened to or not; the count goes back in one `$stream.ack` once
+   * the events that arrived together were delivered, so the acceptor learns what got here without either
+   * side measuring anything
+   *
+   * @internal
+   */
+  _receiveEvent(event2, data) {
     if (this.state.value === "open") {
       this._events.get(event2)?.dispatch(data);
     }
-    if (size <= 0 || this._window <= 0) {
+    if (this._window <= 0) {
       return;
     }
-    this._unacknowledged += size;
-    if (this._unacknowledged * 2 >= this._window) {
-      const bytes = this._unacknowledged;
-      this._unacknowledged = 0;
-      this._peer._notifyQuietly(Methods.streamAck, { id: this.id, bytes });
+    this._unacknowledged++;
+    if (this._ackScheduled) {
+      return;
     }
+    this._ackScheduled = true;
+    queueMicrotask(() => {
+      this._ackScheduled = false;
+      const events = this._unacknowledged;
+      this._unacknowledged = 0;
+      if (events > 0 && this.state.value !== "closed") {
+        this._peer._notifyQuietly(Methods.streamAck, { id: this.id, events });
+      }
+    });
   }
   /** @internal */
   _finish(code, reason) {
@@ -1114,6 +1167,9 @@ var ServerStream = class {
     __publicField(this, "_window");
     __publicField(this, "_state", "opening");
     __publicField(this, "_implementation");
+    /** What went out and the opener has not acknowledged yet, oldest first: cost and when it went */
+    __publicField(this, "_inFlight", []);
+    __publicField(this, "_inFlightHead", 0);
     __publicField(this, "_outstanding", 0);
     __publicField(this, "_queue");
     __publicField(this, "_creditWaiter");
@@ -1134,6 +1190,9 @@ var ServerStream = class {
       },
       emit: (event2, value) => this.emit(event2, value),
       isSubscribed: (event2) => this._subscribed.has(event2),
+      get inFlight() {
+        return stream2.inFlight;
+      },
       close: (code, reason) => this.close(code ?? CloseCodes.normal, reason, true)
     };
   }
@@ -1232,11 +1291,36 @@ var ServerStream = class {
     }
     this._hook("unsubscribed", event2);
   }
-  acknowledge(bytes) {
-    if (!(bytes > 0)) {
+  /** Events the opener has not acknowledged: how many, their cost and how long the oldest has waited */
+  get inFlight() {
+    const events = this._inFlight.length - this._inFlightHead;
+    const oldest = this._inFlight[this._inFlightHead];
+    return {
+      events,
+      bytes: this._outstanding,
+      oldestMs: oldest === void 0 ? 0 : Date.now() - oldest.sentAt
+    };
+  }
+  /** The opener received `events` more of the events that went out, in their order */
+  acknowledge(events) {
+    if (!(events > 0)) {
       return;
     }
-    this._outstanding = Math.max(0, this._outstanding - bytes);
+    const end = Math.min(
+      this._inFlight.length,
+      this._inFlightHead + Math.floor(events)
+    );
+    for (let i = this._inFlightHead; i < end; i++) {
+      this._outstanding -= this._inFlight[i]?.cost ?? 0;
+    }
+    this._inFlightHead = end;
+    if (this._inFlightHead === this._inFlight.length) {
+      this._inFlight.length = 0;
+      this._inFlightHead = 0;
+    } else if (this._inFlightHead > 1024 && this._inFlightHead * 2 > this._inFlight.length) {
+      this._inFlight.splice(0, this._inFlightHead);
+      this._inFlightHead = 0;
+    }
     if (this._outstanding < this._window) {
       const waiter = this._creditWaiter;
       this._creditWaiter = void 0;
@@ -1278,15 +1362,15 @@ var ServerStream = class {
       if (this._peer._isCongested()) {
         return Promise.resolve(false);
       }
-      return this._send(event2, value, false);
+      return this._send(event2, value);
     }
     if (this._window <= 0) {
-      return this._send(event2, value, false);
+      return this._send(event2, value);
     }
     if (this._queue === void 0 && this._outstanding < this._window) {
-      return this._send(event2, value, true);
+      return this._send(event2, value);
     }
-    const task = (this._queue ?? Promise.resolve()).then(() => this._waitForCredit()).then(() => this._send(event2, value, true));
+    const task = (this._queue ?? Promise.resolve()).then(() => this._waitForCredit()).then(() => this._send(event2, value));
     const tail = task.then(noop, noop);
     this._queue = tail;
     tail.then(() => {
@@ -1304,7 +1388,11 @@ var ServerStream = class {
       this._creditWaiter = resolve;
     });
   }
-  _send(event2, value, counted) {
+  /**
+   * Every event that goes out is kept until the opener acknowledges it, lossy ones too, since the opener counts
+   * whatever arrives; without a window the opener acknowledges nothing and nothing is kept
+   */
+  _send(event2, value) {
     if (this._state === "closed") {
       return Promise.resolve(false);
     }
@@ -1313,9 +1401,11 @@ var ServerStream = class {
         this.id,
         event2,
         value,
-        counted,
-        (size) => {
-          this._outstanding += size;
+        (cost) => {
+          if (this._window > 0) {
+            this._inFlight.push({ cost, sentAt: Date.now() });
+            this._outstanding += cost;
+          }
         }
       );
       if (isPromise(sent)) {
@@ -1480,7 +1570,7 @@ var Peer2 = class _Peer {
     );
     this._listen(
       Methods.streamAck,
-      (envelope) => this._accepted.get(envelope.id)?.acknowledge(envelope.bytes)
+      (envelope) => this._accepted.get(envelope.id)?.acknowledge(envelope.events)
     );
     this._listen(
       Methods.streamClosed,
@@ -1491,11 +1581,7 @@ var Peer2 = class _Peer {
     );
     this._listen(
       Methods.streamEvent,
-      (envelope) => this._opened.get(envelope.id)?._receiveEvent(
-        envelope.event,
-        envelope.data,
-        typeof envelope.size === "number" ? envelope.size : 0
-      )
+      (envelope) => this._opened.get(envelope.id)?._receiveEvent(envelope.event, envelope.data)
     );
   }
   /**
@@ -1946,36 +2032,26 @@ var Peer2 = class _Peer {
   }
   /**
    * Sends one stream event: bytes as a binary `$stream.event` frame, anything else as a
-   * `$stream.event` notification. `charge` is told the event's size when it counts against credits
+   * `$stream.event` notification. `sent` is told the event's cost (its bytes, or `creditSize`)
+   * once it is on its way, in the order events go out
    *
    * @internal
    */
-  _sendStreamEvent(id, event2, value, counted, charge) {
+  _sendStreamEvent(id, event2, value, sent) {
     this._assertOpen();
     if (isBinary(value)) {
       const data = toBytes(value);
-      const header = encodeStreamEventHeader(
-        id,
-        counted ? StreamEventFlags.counted : 0,
-        event2
-      );
-      const sent = this._sendFrame(Methods.streamEvent, [header, data]);
-      if (counted) {
-        charge(data.length);
-      }
-      return sent;
+      const header = encodeStreamEventHeader(id, 0, event2);
+      const result = this._sendFrame(Methods.streamEvent, [header, data]);
+      sent(data.length);
+      return result;
     }
     return thenValue(
       this._codec.encode({ id, event: event2, data: value }),
       (encoded) => {
-        const envelope = encoded;
-        if (counted) {
-          const size = JSON.stringify(envelope.data)?.length ?? 0;
-          envelope.size = size;
-          charge(size);
-        }
         this._assertOpen();
-        this._rpc.sendNotification(Methods.streamEvent, envelope);
+        this._rpc.sendNotification(Methods.streamEvent, encoded);
+        sent(creditSize(value));
       }
     );
   }
@@ -2369,11 +2445,7 @@ var Peer2 = class _Peer {
             this._logger.warn("Dropped a malformed binary stream event");
             return;
           }
-          this._opened.get(event2.streamId)?._receiveEvent(
-            event2.event,
-            event2.data,
-            event2.flags & StreamEventFlags.counted ? event2.data.byteLength : 0
-          );
+          this._opened.get(event2.streamId)?._receiveEvent(event2.event, event2.data);
         }
       );
       return;

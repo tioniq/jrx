@@ -431,6 +431,14 @@ type InterfaceClient<T> = {
 /**
  * The acceptor side of a stream, given to its handler
  */
+/** The events of a stream that went out and the opener has not acknowledged yet */
+interface StreamInFlight {
+    readonly events: number;
+    /** Their cost: bytes for binary events, `creditSize` for the others */
+    readonly bytes: number;
+    /** How long the oldest of them has waited for its acknowledgement; 0 when none waits */
+    readonly oldestMs: number;
+}
 interface StreamContext<S = StreamDef> {
     readonly id: number;
     readonly name: string;
@@ -439,6 +447,11 @@ interface StreamContext<S = StreamDef> {
      */
     readonly signal: AbortSignal;
     readonly closed: boolean;
+    /**
+     * What went out and the opener has not acknowledged yet: a way to see how far behind it is (events, bytes, and
+     * how long the oldest has waited). Always zero when the opener grants no window
+     */
+    readonly inFlight: StreamInFlight;
     /**
      * Sends an event to the opener. Resolves with `false` when it was not sent: the opener is not
      * subscribed to it, a lossy event met a congested channel, or the stream is closed. A lossless
@@ -791,4 +804,4 @@ declare const ErrorCodes: Readonly<{
     streamClosed: -32010;
 }>;
 
-export { type BinaryChannel, type BinaryData, BufferMapper, type Buffered, type Call, type CallContext, type CallFunction, type CallKind, type CallOptions, CallbackMapper, type ChannelCloseEvent, type Client, CloseCodes, Codec, type Contract, type DataChannelLike, DateMapper, type DuplexChannel, type EmitValue, ErrorCodes, type EventDef, type EventNames, type EventOptions, type EventValue, type Implementation, type InterfaceClient, type MethodDef, Methods, type Middleware, type NotificationDef, type NotifyFunction, type ParamsOf, Peer, type PeerOptions, type PeerState, type RequestDef, type RequestHandler, type ReservedStreamMember, type ResultOf, type StreamBuiltins, type StreamCloseEvent, StreamClosedError, type StreamContext, type StreamDef, type StreamEvents, type StreamHandle, type StreamHandler, type StreamHooks, type StreamImplementation, type StreamInfo, type StreamMethods, type StreamOpener, type StreamState, type TextChannel, type TypeDef, type TypeMapper, type TypedValue, type ValidateEvents, type ValidateMethods, type ValidateNames, type WebSocketLike, callbackMethodPrefix, contract, dataChannelChannel, decodeBinaryFrame, encodeBinaryFrame, event, initPeer, isBinary, isTypedValue, method, notification, request, reservedStreamMembers, reservedTypeNames, splitDuplexChannel, stream, streamImplementationHooks, type, webSocketChannel };
+export { type BinaryChannel, type BinaryData, BufferMapper, type Buffered, type Call, type CallContext, type CallFunction, type CallKind, type CallOptions, CallbackMapper, type ChannelCloseEvent, type Client, CloseCodes, Codec, type Contract, type DataChannelLike, DateMapper, type DuplexChannel, type EmitValue, ErrorCodes, type EventDef, type EventNames, type EventOptions, type EventValue, type Implementation, type InterfaceClient, type MethodDef, Methods, type Middleware, type NotificationDef, type NotifyFunction, type ParamsOf, Peer, type PeerOptions, type PeerState, type RequestDef, type RequestHandler, type ReservedStreamMember, type ResultOf, type StreamBuiltins, type StreamCloseEvent, StreamClosedError, type StreamContext, type StreamDef, type StreamEvents, type StreamHandle, type StreamHandler, type StreamHooks, type StreamImplementation, type StreamInFlight, type StreamInfo, type StreamMethods, type StreamOpener, type StreamState, type TextChannel, type TypeDef, type TypeMapper, type TypedValue, type ValidateEvents, type ValidateMethods, type ValidateNames, type WebSocketLike, callbackMethodPrefix, contract, dataChannelChannel, decodeBinaryFrame, encodeBinaryFrame, event, initPeer, isBinary, isTypedValue, method, notification, request, reservedStreamMembers, reservedTypeNames, splitDuplexChannel, stream, streamImplementationHooks, type, webSocketChannel };
