@@ -5,6 +5,29 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Changed
+
+- **Wire, breaking:** stream credits are acknowledged by count. The opener sends `$stream.ack {id, events}`, how
+  many more events of the stream arrived (every event, folded into one acknowledgement per batch that arrived
+  together), instead of `{id, bytes}`; `$stream.event` loses its `size`, and the binary event's flag byte is
+  reserved. Both peers need this version.
+- The acceptor keeps each event that went out until it is acknowledged, with its cost and when it went, so neither
+  side measures anything on the wire: json-rpc batching, type mappers and decoding no longer matter. Lossless events
+  wait while what is unacknowledged costs the window, as before.
+
+### Added
+
+- `StreamContext.inFlight`: `{events, bytes, oldestMs}`, how far behind the opener is.
+
+### Fixed
+
+- A stream event whose value carries bytes (`{ data: ArrayBuffer }`, sent as `$binary` frames) cost only its JSON,
+  so such events were not paced by their size. An event's cost is worked out in one walk over its value: about its
+  JSON length, with the bytes inside it counted as they are.
+- Sending a JSON stream event no longer serializes its value a second time just to measure it.
+
 ## [0.3.0] - 2026-12-09
 
 ### Added

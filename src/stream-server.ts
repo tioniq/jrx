@@ -11,6 +11,7 @@ import type {
   CallContext,
   StreamContext,
   StreamImplementation,
+  StreamInFlight,
 } from "./types.ts"
 import { isPromise, noop } from "./utils.ts"
 
@@ -37,6 +38,9 @@ export class ServerStream {
   private readonly _window: number
   private _state: "opening" | "open" | "closed" = "opening"
   private _implementation: StreamImplementation<StreamDef> | undefined
+  /** What went out and the opener has not acknowledged yet, oldest first: cost and when it went */
+  private readonly _inFlight: { cost: number; sentAt: number }[] = []
+  private _inFlightHead = 0
   private _outstanding = 0
   private _queue: Promise<unknown> | undefined
   private _creditWaiter: (() => void) | undefined
@@ -65,6 +69,9 @@ export class ServerStream {
       },
       emit: (event: string, value: unknown) => this.emit(event, value),
       isSubscribed: (event: string) => this._subscribed.has(event),
+      get inFlight() {
+        return stream.inFlight
+      },
       close: (code?: number, reason?: string) =>
         this.close(code ?? CloseCodes.normal, reason, true),
     } as StreamContext
@@ -179,11 +186,40 @@ export class ServerStream {
     this._hook("unsubscribed", event)
   }
 
-  acknowledge(bytes: number): void {
-    if (!(bytes > 0)) {
+  /** Events the opener has not acknowledged: how many, their cost and how long the oldest has waited */
+  get inFlight(): StreamInFlight {
+    const events = this._inFlight.length - this._inFlightHead
+    const oldest = this._inFlight[this._inFlightHead]
+    return {
+      events,
+      bytes: this._outstanding,
+      oldestMs: oldest === undefined ? 0 : Date.now() - oldest.sentAt,
+    }
+  }
+
+  /** The opener received `events` more of the events that went out, in their order */
+  acknowledge(events: number): void {
+    if (!(events > 0)) {
       return
     }
-    this._outstanding = Math.max(0, this._outstanding - bytes)
+    const end = Math.min(
+      this._inFlight.length,
+      this._inFlightHead + Math.floor(events),
+    )
+    for (let i = this._inFlightHead; i < end; i++) {
+      this._outstanding -= this._inFlight[i]?.cost ?? 0
+    }
+    this._inFlightHead = end
+    if (this._inFlightHead === this._inFlight.length) {
+      this._inFlight.length = 0
+      this._inFlightHead = 0
+    } else if (
+      this._inFlightHead > 1024 &&
+      this._inFlightHead * 2 > this._inFlight.length
+    ) {
+      this._inFlight.splice(0, this._inFlightHead)
+      this._inFlightHead = 0
+    }
     if (this._outstanding < this._window) {
       const waiter = this._creditWaiter
       this._creditWaiter = undefined
@@ -231,17 +267,17 @@ export class ServerStream {
       if (this._peer._isCongested()) {
         return Promise.resolve(false)
       }
-      return this._send(event, value, false)
+      return this._send(event, value)
     }
     if (this._window <= 0) {
-      return this._send(event, value, false)
+      return this._send(event, value)
     }
     if (this._queue === undefined && this._outstanding < this._window) {
-      return this._send(event, value, true)
+      return this._send(event, value)
     }
     const task = (this._queue ?? Promise.resolve())
       .then(() => this._waitForCredit())
-      .then(() => this._send(event, value, true))
+      .then(() => this._send(event, value))
     const tail = task.then(noop, noop)
     this._queue = tail
     tail.then(() => {
@@ -261,11 +297,11 @@ export class ServerStream {
     })
   }
 
-  private _send(
-    event: string,
-    value: unknown,
-    counted: boolean,
-  ): Promise<boolean> {
+  /**
+   * Every event that goes out is kept until the opener acknowledges it, lossy ones too, since the opener counts
+   * whatever arrives; without a window the opener acknowledges nothing and nothing is kept
+   */
+  private _send(event: string, value: unknown): Promise<boolean> {
     if (this._state === "closed") {
       return Promise.resolve(false)
     }
@@ -274,9 +310,11 @@ export class ServerStream {
         this.id,
         event,
         value,
-        counted,
-        (size) => {
-          this._outstanding += size
+        (cost) => {
+          if (this._window > 0) {
+            this._inFlight.push({ cost, sentAt: Date.now() })
+            this._outstanding += cost
+          }
         },
       )
       if (isPromise(sent)) {

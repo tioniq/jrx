@@ -308,8 +308,8 @@ peer.handleStream("logcat", ({ level }, stream, context) => {
 }, LogcatStream)
 ```
 
-`StreamContext` has `id`, `name`, `signal`, `closed`, `emit(event, value)`, `isSubscribed(event)` and
-`close(code?, reason?)`. Sticky events are cached on every `emit` and replayed to each new subscription before the
+`StreamContext` has `id`, `name`, `signal`, `closed`, `emit(event, value)`, `isSubscribed(event)`, `inFlight`
+(see [Backpressure](#backpressure)) and `close(code?, reason?)`. Sticky events are cached on every `emit` and replayed to each new subscription before the
 `subscribed` hook runs.
 
 Without a contract, `peer.openStream(name)` returns a handle where any `on<Event>` member is an event and any other
@@ -340,9 +340,16 @@ A peer without a binary channel refuses binary values.
 
 - **Lossy events** (`lossy: true`) are dropped, and `emit` resolves `false`, while the channel's `bufferedAmount`
   is above `lossyThreshold`. Channel adapters that know the amount report it (WebSocket and RTCDataChannel do).
-- **Lossless events** count against the opener's credit window (`streamWindow`). The opener acknowledges with
-  `$stream.ack` once half the window was delivered; while the window is used up, `emit` waits, in order. Bytes count
-  for binary events and the JSON length for the others.
+- **Credits.** The opener acknowledges how many events of a stream reached it: every event, listened to or not,
+  counted in arrival order and folded into one `$stream.ack` per batch that arrived together. Nothing is measured
+  on the wire or sent with an event. The acceptor keeps each event that went out until it is acknowledged, with
+  its cost and when it went: a binary event costs its bytes; any other about the length of its JSON, worked out in
+  one walk over the value without serializing it, with the bytes inside it (sent as `$binary` frames) counted as
+  they are, so `{ key: true, data: ArrayBuffer }` is paced by its bytes too.
+- **Lossless events** wait, in order, while what went out unacknowledged costs the opener's window (`streamWindow`).
+- `context.inFlight` tells the acceptor how far behind the opener is: `{events, bytes, oldestMs}`, the events not
+  acknowledged yet, their cost, and how long the oldest has waited. A video stream can use it to skip to the next
+  keyframe or lower its bit rate. With a window of `0` nothing is acknowledged and `inFlight` stays zero.
 
 ## Middleware
 
@@ -441,14 +448,14 @@ forwards by method name passes them through:
 | `$stream.close` | request | opener → acceptor | `{id, code, reason?}`, answered with `{}` |
 | `$stream.subscribe` | notification | opener → acceptor | `{id, event}` |
 | `$stream.unsubscribe` | notification | opener → acceptor | `{id, event}` |
-| `$stream.ack` | notification | opener → acceptor | `{id, bytes}` |
-| `$stream.event` | notification | acceptor → opener | `{id, event, data, size?}` |
+| `$stream.ack` | notification | opener → acceptor | `{id, events}`: how many more events of the stream arrived |
+| `$stream.event` | notification | acceptor → opener | `{id, event, data}` |
 | `$stream.closed` | notification | acceptor → opener | `{id, code, reason?}` |
 | `$stream.event` | binary frame | acceptor → opener | `[u32 id][u8 flags][u8 name length][event name][data]` |
 | `$binary` | binary frame | either | `[u32 reference][data]` |
 
 Stream ids are numbered by the opener from 1; each side's streams are separate, so both sides may open stream 1.
-Integers are big-endian. Flag `1` of a binary event means it counts against credits. Error codes: `-32601` for an
+Integers are big-endian; the flags byte of a binary event is reserved (0). Error codes: `-32601` for an
 unknown stream or method, `-32602` for params that do not decode, `-32010` for a closed or unknown stream id.
 
 A void answer is `"result": null`; an answer without `result` is accepted too. An error that answers no request is

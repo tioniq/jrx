@@ -14,7 +14,6 @@ import * as rpc from "@tioniq/json-rpc"
 import { BinaryReferences } from "./binary-references.ts"
 import {
   type BinaryData,
-  StreamEventFlags,
   decodeBinaryFrame,
   decodeBinaryReferencePayload,
   decodeStreamEventPayload,
@@ -48,6 +47,7 @@ import {
   type StreamDef,
   assertContractName,
 } from "./contract.ts"
+import { creditSize } from "./credits.ts"
 import { StreamClosedError } from "./errors.ts"
 import {
   type Call,
@@ -242,7 +242,7 @@ export class Peer implements IDisposable {
     this._listen(Methods.streamAck, (envelope) =>
       this._accepted
         .get(envelope.id as number)
-        ?.acknowledge(envelope.bytes as number),
+        ?.acknowledge(envelope.events as number),
     )
     this._listen(Methods.streamClosed, (envelope) =>
       this._opened
@@ -255,11 +255,7 @@ export class Peer implements IDisposable {
     this._listen(Methods.streamEvent, (envelope) =>
       this._opened
         .get(envelope.id as number)
-        ?._receiveEvent(
-          envelope.event as string,
-          envelope.data,
-          typeof envelope.size === "number" ? envelope.size : 0,
-        ),
+        ?._receiveEvent(envelope.event as string, envelope.data),
     )
   }
 
@@ -831,7 +827,8 @@ export class Peer implements IDisposable {
 
   /**
    * Sends one stream event: bytes as a binary `$stream.event` frame, anything else as a
-   * `$stream.event` notification. `charge` is told the event's size when it counts against credits
+   * `$stream.event` notification. `sent` is told the event's cost (its bytes, or `creditSize`)
+   * once it is on its way, in the order events go out
    *
    * @internal
    */
@@ -839,34 +836,22 @@ export class Peer implements IDisposable {
     id: number,
     event: string,
     value: unknown,
-    counted: boolean,
-    charge: (size: number) => void,
+    sent: (cost: number) => void,
   ): PromiseOrValue<void> {
     this._assertOpen()
     if (isBinary(value)) {
       const data = toBytes(value)
-      const header = encodeStreamEventHeader(
-        id,
-        counted ? StreamEventFlags.counted : 0,
-        event,
-      )
-      const sent = this._sendFrame(Methods.streamEvent, [header, data])
-      if (counted) {
-        charge(data.length)
-      }
-      return sent
+      const header = encodeStreamEventHeader(id, 0, event)
+      const result = this._sendFrame(Methods.streamEvent, [header, data])
+      sent(data.length)
+      return result
     }
     return thenValue(
       this._codec.encode({ id, event, data: value }),
       (encoded) => {
-        const envelope = encoded as Record<string, unknown>
-        if (counted) {
-          const size = JSON.stringify(envelope.data)?.length ?? 0
-          envelope.size = size
-          charge(size)
-        }
         this._assertOpen()
-        this._rpc.sendNotification(Methods.streamEvent, envelope)
+        this._rpc.sendNotification(Methods.streamEvent, encoded)
+        sent(creditSize(value))
       },
     )
   }
@@ -1362,13 +1347,7 @@ export class Peer implements IDisposable {
           }
           this._opened
             .get(event.streamId)
-            ?._receiveEvent(
-              event.event,
-              event.data,
-              event.flags & StreamEventFlags.counted
-                ? event.data.byteLength
-                : 0,
-            )
+            ?._receiveEvent(event.event, event.data)
         },
       )
       return

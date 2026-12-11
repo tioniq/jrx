@@ -163,6 +163,15 @@ export type InterfaceClient<T> = {
 /**
  * The acceptor side of a stream, given to its handler
  */
+/** The events of a stream that went out and the opener has not acknowledged yet */
+export interface StreamInFlight {
+  readonly events: number
+  /** Their cost: bytes for binary events, `creditSize` for the others */
+  readonly bytes: number
+  /** How long the oldest of them has waited for its acknowledgement; 0 when none waits */
+  readonly oldestMs: number
+}
+
 export interface StreamContext<S = StreamDef> {
   readonly id: number
   readonly name: string
@@ -171,6 +180,11 @@ export interface StreamContext<S = StreamDef> {
    */
   readonly signal: AbortSignal
   readonly closed: boolean
+  /**
+   * What went out and the opener has not acknowledged yet: a way to see how far behind it is (events, bytes, and
+   * how long the oldest has waited). Always zero when the opener grants no window
+   */
+  readonly inFlight: StreamInFlight
 
   /**
    * Sends an event to the opener. Resolves with `false` when it was not sent: the opener is not

@@ -63,17 +63,7 @@ export function decodeBinaryFrame(
 }
 
 /**
- * Flags of a binary stream event
- */
-export const StreamEventFlags: Readonly<{ counted: 1 }> = Object.freeze({
-  /**
-   * The event counts against the stream's credit window and is acknowledged by the receiver
-   */
-  counted: 1,
-})
-
-/**
- * Header of a binary `$stream.event` payload: `[u32 stream id][u8 flags][u8 event name length]
+ * Header of a binary `$stream.event` payload: `[u32 stream id][u8 flags, reserved: 0][u8 event name length]
  * [event name, UTF-8]`, followed by the event data
  */
 export function encodeStreamEventHeader(

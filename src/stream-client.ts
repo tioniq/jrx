@@ -33,6 +33,7 @@ export class ClientStream {
   private readonly _pending = new Set<(error: unknown) => void>()
   private _resolveClosed!: (event: StreamCloseEvent) => void
   private _unacknowledged = 0
+  private _ackScheduled = false
   private _detachSignal: (() => void) | undefined
 
   constructor(peer: Peer, id: number, name: string, window: number) {
@@ -120,20 +121,33 @@ export class ClientStream {
     this._finish(CloseCodes.normal, "aborted")
   }
 
-  /** @internal */
-  _receiveEvent(event: string, data: unknown, size: number): void {
+  /**
+   * Every event that arrives is counted, listened to or not; the count goes back in one `$stream.ack` once
+   * the events that arrived together were delivered, so the acceptor learns what got here without either
+   * side measuring anything
+   *
+   * @internal
+   */
+  _receiveEvent(event: string, data: unknown): void {
     if (this.state.value === "open") {
       this._events.get(event)?.dispatch(data)
     }
-    if (size <= 0 || this._window <= 0) {
+    if (this._window <= 0) {
       return
     }
-    this._unacknowledged += size
-    if (this._unacknowledged * 2 >= this._window) {
-      const bytes = this._unacknowledged
-      this._unacknowledged = 0
-      this._peer._notifyQuietly(Methods.streamAck, { id: this.id, bytes })
+    this._unacknowledged++
+    if (this._ackScheduled) {
+      return
     }
+    this._ackScheduled = true
+    queueMicrotask(() => {
+      this._ackScheduled = false
+      const events = this._unacknowledged
+      this._unacknowledged = 0
+      if (events > 0 && this.state.value !== "closed") {
+        this._peer._notifyQuietly(Methods.streamAck, { id: this.id, events })
+      }
+    })
   }
 
   /** @internal */
