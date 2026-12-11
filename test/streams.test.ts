@@ -440,8 +440,16 @@ describe("events", () => {
   })
 })
 
+/** The events the opener acknowledged, in all; it may fold several into one `$stream.ack` */
+function acknowledged(channel: MemoryChannel): number {
+  return (protocol(channel, "$stream.ack") as { events: number }[]).reduce(
+    (total, ack) => total + ack.events,
+    0,
+  )
+}
+
 describe("credits", () => {
-  it("makes lossless events wait for acknowledged credit", async () => {
+  it("makes lossless events wait while what went out unacknowledged costs the window", async () => {
     const { a, b, channelA } = peerPair({ streamWindow: 10 })
     const contexts = serve(b)
     const video = await a.client(Api).video({ fps: 1 })
@@ -451,6 +459,7 @@ describe("credits", () => {
     channelA.release()
     await flush()
     channelA.hold()
+    // each event costs its JSON's length, 6
     const first = contexts[0].emit("log", "aaaa")
     const second = contexts[0].emit("log", "bbbb")
     const third = contexts[0].emit("log", "cccc")
@@ -462,18 +471,20 @@ describe("credits", () => {
     expect(await second).toBe(true)
     await flush()
     expect(thirdDone).toBe(false)
+    expect(contexts[0].inFlight.events).toBe(2)
+    expect(contexts[0].inFlight.bytes).toBe(12)
     channelA.release()
     await flush()
     expect(thirdDone).toBe(true)
     expect(await third).toBe(true)
     await flush()
     expect(received).toEqual(["aaaa", "bbbb", "cccc"])
-    // each event is 6 bytes of JSON; the opener acknowledges once half the window is used
-    expect(protocol(channelA, "$stream.ack")).toEqual([
-      { id: 1, bytes: 6 },
-      { id: 1, bytes: 6 },
-      { id: 1, bytes: 6 },
-    ])
+    expect(acknowledged(channelA)).toBe(3)
+    expect(protocol(channelA, "$stream.ack")[0]).toEqual({
+      id: 1,
+      events: expect.any(Number),
+    })
+    expect(contexts[0].inFlight).toEqual({ events: 0, bytes: 0, oldestMs: 0 })
   })
 
   it("acknowledges events nobody listens to", async () => {
@@ -486,10 +497,25 @@ describe("credits", () => {
     subscription.dispose()
     expect(await sent).toBe(true)
     await flush()
-    expect(protocol(channelA, "$stream.ack")).toEqual([{ id: 1, bytes: 5 }])
+    expect(protocol(channelA, "$stream.ack")).toEqual([{ id: 1, events: 1 }])
   })
 
-  it("counts binary lossless events by their bytes", async () => {
+  it("folds the events that arrive together into one acknowledgement", async () => {
+    const { a, b, channelA, channelB } = peerPair({ streamWindow: 1000 })
+    const contexts = serve(b)
+    const video = await a.client(Api).video({ fps: 1 })
+    video.onLog.subscribe(() => {})
+    await flush()
+    channelB.hold()
+    for (const line of ["a", "b", "c"]) {
+      await contexts[0].emit("log", line)
+    }
+    channelB.release()
+    await flush()
+    expect(protocol(channelA, "$stream.ack")).toEqual([{ id: 1, events: 3 }])
+  })
+
+  it("costs a binary event its bytes", async () => {
     const BinaryLog = stream({
       events: { chunk: event<ArrayBuffer>({ binary: true }) },
     })
@@ -506,9 +532,70 @@ describe("credits", () => {
     const file = await a.openStream<typeof BinaryLog>("file")
     file.onChunk.subscribe(() => {})
     await flush()
+    channelA.hold()
     await context?.emit("chunk", bytes(1, 2, 3, 4))
     await flush()
-    expect(protocol(channelA, "$stream.ack")).toEqual([{ id: 1, bytes: 4 }])
+    expect(context?.inFlight.bytes).toBe(4)
+    channelA.release()
+    await flush()
+    expect(protocol(channelA, "$stream.ack")).toEqual([{ id: 1, events: 1 }])
+    expect(context?.inFlight.bytes).toBe(0)
+  })
+
+  it("costs an event the bytes inside its value besides its JSON", async () => {
+    const Frames = stream({
+      events: { frame: event<{ key: boolean; data: ArrayBuffer }>() },
+    })
+    const { a, b, channelA } = peerPair({ streamWindow: 8 })
+    let context: StreamContext<typeof Frames> | undefined
+    b.handleStream(
+      "video",
+      (_p, s) => {
+        context = s
+        return {}
+      },
+      Frames,
+    )
+    const video = await a.openStream<typeof Frames>("video")
+    const received: number[] = []
+    video.onFrame.subscribe((frame) => received.push(frame.data.byteLength))
+    await flush()
+    channelA.hold()
+    const first = context?.emit("frame", { key: true, data: bytes(1, 2, 3, 4) })
+    const second = context?.emit("frame", { key: false, data: bytes(5, 6) })
+    let secondDone = false
+    second?.then(() => {
+      secondDone = true
+    })
+    expect(await first).toBe(true)
+    await flush()
+    expect(secondDone).toBe(false)
+    // {"key":true,"data":…}: its JSON's length with the 4 bytes in place of the data
+    expect(context?.inFlight.bytes).toBe(24)
+    channelA.release()
+    await flush()
+    expect(await second).toBe(true)
+    expect(received).toEqual([4, 2])
+  })
+
+  it("says how far behind the opener is: events, bytes and how long the oldest has waited", async () => {
+    const { a, b, channelA } = peerPair({ streamWindow: 1000 })
+    const contexts = serve(b)
+    const video = await a.client(Api).video({ fps: 1 })
+    video.onLog.subscribe(() => {})
+    video.onFrame.subscribe(() => {})
+    await flush()
+    channelA.hold()
+    await contexts[0].emit("log", "a")
+    await contexts[0].emit("frame", bytes(1, 2, 3))
+    await new Promise((resolve) => setTimeout(resolve, 30))
+    const behind = contexts[0].inFlight
+    expect(behind.events).toBe(2)
+    expect(behind.bytes).toBe(3 + 3)
+    expect(behind.oldestMs).toBeGreaterThanOrEqual(25)
+    channelA.release()
+    await flush()
+    expect(contexts[0].inFlight).toEqual({ events: 0, bytes: 0, oldestMs: 0 })
   })
 
   it("lets waiting emits resolve false when the stream closes", async () => {
@@ -534,6 +621,7 @@ describe("credits", () => {
     for (let i = 0; i < 5; i++) {
       expect(await contexts[0].emit("log", "x".repeat(100))).toBe(true)
     }
+    expect(contexts[0].inFlight.events).toBe(0)
     channelA.release()
     await flush()
     expect(protocol(channelA, "$stream.ack")).toEqual([])
